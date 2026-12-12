@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube 批量取消点赞助手 (精准版)
 // @namespace    http://tampermonkey.net/
-// @version      1.0
+// @version      1.1
 // @description  在点赞视频列表页添加速度可选的清理面板，解决菜单位移问题
 // @author       He Chujie
 // @match        *://www.youtube.com/playlist?list=LL*
@@ -13,6 +13,16 @@
 (function() {
     'use strict';
 
+    // 同一页面只运行一个任务。所有后续操作都走同一个可取消的计时器。
+    let running = false;
+    let pending;
+    function schedule(callback, delay) {
+        pending = setTimeout(() => {
+            pending = undefined;
+            if (running) callback();
+        }, delay);
+    }
+
     // 核心逻辑（来自你的原始文件 ）
     function runTask(speedDelay, menuWait) {
         function getMenus() {
@@ -22,7 +32,7 @@
         let menus = getMenus();
         if (menus.length === 0) {
             window.scrollBy(0, 1000);
-            setTimeout(() => runTask(speedDelay, menuWait), 2000);
+            schedule(() => runTask(speedDelay, menuWait), 2000);
             return;
         }
 
@@ -30,7 +40,7 @@
         function next() {
             if (i >= menus.length) {
                 window.scrollBy(0, 1000);
-                setTimeout(() => runTask(speedDelay, menuWait), 2000);
+                schedule(() => runTask(speedDelay, menuWait), 2000);
                 return;
             }
 
@@ -38,7 +48,7 @@
             document.body.click();
             menus[i].click();
 
-            setTimeout(() => {
+            schedule(() => {
                 let items = Array.from(document.querySelectorAll('ytd-menu-service-item-renderer'));
                 let removeBtn = items.find(el =>
                     el.innerText.includes("移除") || el.innerText.includes("Remove") || el.innerText.includes("削除")
@@ -49,7 +59,7 @@
                     console.log(`已处理第 ${i + 1} 个`);
                 }
                 i++;
-                setTimeout(next, speedDelay);
+                schedule(next, speedDelay);
             }, menuWait);
         }
         next();
@@ -71,13 +81,44 @@
 
         const btnSlow = document.createElement('button');
         btnSlow.textContent = "🐢 慢速模式 (稳)";
-        btnSlow.onclick = () => runTask(3000, 1200);
         panel.appendChild(btnSlow);
 
         const btnFast = document.createElement('button');
         btnFast.textContent = "⚡ 快速模式";
-        btnFast.onclick = () => runTask(1500, 700);
         panel.appendChild(btnFast);
+
+        const btnStop = document.createElement('button');
+        btnStop.textContent = "停止清理";
+        panel.appendChild(btnStop);
+
+        const status = document.createElement('div');
+        status.setAttribute('role', 'status');
+        status.style.cssText = "color:#fff;font-size:12px;max-width:180px;";
+        panel.appendChild(status);
+
+        function updateControls(message) {
+            btnSlow.disabled = running;
+            btnFast.disabled = running;
+            btnStop.disabled = !running;
+            status.textContent = message;
+        }
+
+        function start(speedDelay, menuWait) {
+            if (running) return;
+            running = true;
+            updateControls("正在清理，可随时停止。");
+            runTask(speedDelay, menuWait);
+        }
+
+        btnSlow.onclick = () => start(3000, 1200);
+        btnFast.onclick = () => start(1500, 700);
+        btnStop.onclick = () => {
+            running = false;
+            clearTimeout(pending);
+            pending = undefined;
+            updateControls("已停止。此前已发出的取消点赞操作不会撤销。");
+        };
+        updateControls(running ? "正在清理，可随时停止。" : "请选择清理速度。");
 
         (document.body || document.documentElement).appendChild(panel);
     }
